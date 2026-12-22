@@ -335,19 +335,9 @@ export default function AdminDashboard() {
     const { data: ticketData, error: ticketError } = await supabase
       .from("tickets")
       .select(`
-        id,
-        ticket_number,
-        employee_name,
-        issue_type,
-        issue_other,
-        description,
-        priority,
-        status,
-        admin_response,
-        created_at,
-        started_at,
-        completed_at,
-        company:companies(name),
+        id, ticket_number, employee_name, issue_type, issue_other,
+        description, priority, status, admin_response, created_at,
+        started_at, completed_at, company:companies(name),
         department:departments(name)
       `)
       .order("created_at", { ascending: false });
@@ -356,78 +346,30 @@ export default function AdminDashboard() {
       throw new Error(`Unable to fetch report tickets: ${ticketError.message}`);
     }
 
-    const { data: feedbackData, error: feedbackError } = await supabase
-      .from("ticket_resolution_feedback")
-      .select("ticket_id, decision, message, created_at")
-      .order("created_at", { ascending: false });
-
-    if (feedbackError) {
-      throw new Error(
-        `Unable to fetch completion feedback: ${feedbackError.message}`
-      );
-    }
-
-    const latestFeedbackByTicket = new Map<string, FeedbackRow>();
-
-    for (const feedback of (feedbackData ?? []) as FeedbackRow[]) {
-      if (!latestFeedbackByTicket.has(feedback.ticket_id)) {
-        latestFeedbackByTicket.set(feedback.ticket_id, feedback);
-      }
-    }
-
-    const reportTickets: TicketRow[] = (
-      (ticketData ?? []) as unknown as Omit<
-        TicketRow,
-        "completion_rejected" | "latest_feedback" | "latest_feedback_message"
-      >[]
-    ).map((ticket) => {
-      const feedback = latestFeedbackByTicket.get(ticket.id);
-
-      return {
-        ...ticket,
-        completion_rejected: feedback?.decision === "still_not_solved",
-        latest_feedback: feedback?.decision ?? null,
-        latest_feedback_message: feedback?.message ?? null,
-      };
+    return ((ticketData ?? []) as unknown as TicketRow[]).filter((ticket) => {
+      const ticketDate = getQatarDate(ticket.created_at);
+      const matchesStart = !startDate || ticketDate >= startDate;
+      const matchesEnd = !endDate || ticketDate <= endDate;
+      return ticketDate !== "" && matchesStart && matchesEnd;
     });
-
-    return reportTickets;
   }
 
-  function buildSummaryRows(reportTickets: TicketRow[]) {
-    const rejected = reportTickets.filter(
-      (ticket) => ticket.completion_rejected
-    );
-
+    function buildSummaryRows(reportTickets: TicketRow[]) {
     return [
       ["Report Generated", formatDate(new Date().toISOString())],
+      ["Date From", startDate || "All Dates"],
+      ["Date To", endDate || "All Dates"],
       ["Total Tickets", reportTickets.length],
       ["New Tickets", reportTickets.filter((t) => t.status === "new").length],
-      [
-        "In Progress",
-        reportTickets.filter((t) => t.status === "in_progress").length,
-      ],
-      [
-        "Completed",
-        reportTickets.filter((t) => t.status === "completed").length,
-      ],
-      [
-        "Cancelled",
-        reportTickets.filter((t) => t.status === "cancelled").length,
-      ],
-      [
-        "Urgent Priority",
-        reportTickets.filter((t) => t.priority === "urgent").length,
-      ],
-      [
-        "High Priority",
-        reportTickets.filter((t) => t.priority === "high").length,
-      ],
-      ["Completion Rejections", rejected.length],
+      ["In Progress", reportTickets.filter((t) => t.status === "in_progress").length],
+      ["Completed", reportTickets.filter((t) => t.status === "completed").length],
+      ["Cancelled", reportTickets.filter((t) => t.status === "cancelled").length],
+      ["Urgent Priority", reportTickets.filter((t) => t.priority === "urgent").length],
+      ["High Priority", reportTickets.filter((t) => t.priority === "high").length],
     ];
   }
 
-  function getTicketReportRows(reportTickets: TicketRow[]) {
+    function getTicketReportRows(reportTickets: TicketRow[]) {
     return reportTickets.map((ticket) => ({
       "Ticket Number": ticket.ticket_number,
       Employee: ticket.employee_name,
@@ -436,10 +378,7 @@ export default function AdminDashboard() {
       Issue: getIssue(ticket),
       Description: ticket.description,
       Priority: formatLabel(ticket.priority),
-      Status: formatLabel(ticket.status),
-      "Completion Rejected": ticket.completion_rejected ? "Yes" : "No",
-      "Latest Employee Feedback": formatLabel(ticket.latest_feedback),
-      "Feedback Message": ticket.latest_feedback_message ?? "",
+      "Current Status": formatLabel(ticket.status),
       "Admin Response": ticket.admin_response ?? "",
       "Created At": formatDate(ticket.created_at),
       "Started At": formatDate(ticket.started_at),
@@ -447,143 +386,78 @@ export default function AdminDashboard() {
     }));
   }
 
-  function getRejectionRows(reportTickets: TicketRow[]) {
-    return reportTickets
-      .filter((ticket) => ticket.completion_rejected)
-      .map((ticket) => ({
-        "Ticket Number": ticket.ticket_number,
-        Employee: ticket.employee_name,
-        Company: getCompany(ticket),
-        Department: getDepartment(ticket),
-        Issue: getIssue(ticket),
-        Priority: formatLabel(ticket.priority),
-        "Current Ticket Status": formatLabel(ticket.status),
-        "Employee Feedback": ticket.latest_feedback_message ?? "",
-        "Ticket Created": formatDate(ticket.created_at),
-      }));
-  }
-
-  async function generateExcelReport() {
+    async function generateExcelReport() {
     setReporting("excel");
     setReportMessage("");
     setErrorMessage("");
 
     try {
       const reportTickets = await fetchAllReportData();
-
       const XLSX = await import("xlsx");
       const workbook = XLSX.utils.book_new();
 
+      const dateLabel =
+        startDate && endDate ? `${startDate}-to-${endDate}`
+        : startDate ? `from-${startDate}`
+        : endDate ? `until-${endDate}` : "all-dates";
+
       const summarySheet = XLSX.utils.aoa_to_sheet([
         ["IT SUPPORT MANAGEMENT REPORT"],
-        ["All tickets — not affected by dashboard filters"],
+        [`Tickets created within: ${startDate || "All dates"} to ${endDate || "All dates"}`],
         [],
         ["Metric", "Value"],
         ...buildSummaryRows(reportTickets),
       ]);
 
-      summarySheet["!cols"] = [{ wch: 28 }, { wch: 35 }];
+      summarySheet["!cols"] = [{ wch: 32 }, { wch: 40 }];
       XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
 
-      const ticketsSheet = XLSX.utils.json_to_sheet(
-        getTicketReportRows(reportTickets)
-      );
-
+      const ticketsSheet = XLSX.utils.json_to_sheet(getTicketReportRows(reportTickets));
       ticketsSheet["!cols"] = [
-        { wch: 18 },
-        { wch: 24 },
-        { wch: 24 },
-        { wch: 22 },
-        { wch: 26 },
-        { wch: 48 },
-        { wch: 14 },
-        { wch: 16 },
-        { wch: 20 },
-        { wch: 25 },
-        { wch: 42 },
-        { wch: 42 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 22 },
+        { wch: 18 }, { wch: 24 }, { wch: 24 }, { wch: 22 },
+        { wch: 26 }, { wch: 48 }, { wch: 14 }, { wch: 18 },
+        { wch: 42 }, { wch: 22 }, { wch: 22 }, { wch: 22 },
       ];
-
       XLSX.utils.book_append_sheet(workbook, ticketsSheet, "All Tickets");
 
-      const rejectionRows = getRejectionRows(reportTickets);
-      const rejectionSheet = XLSX.utils.json_to_sheet(
-        rejectionRows.length
-          ? rejectionRows
-          : [{ Message: "No completion rejections found." }]
-      );
-
-      rejectionSheet["!cols"] = [
-        { wch: 18 },
-        { wch: 24 },
-        { wch: 24 },
-        { wch: 22 },
-        { wch: 26 },
-        { wch: 14 },
-        { wch: 22 },
-        { wch: 48 },
-        { wch: 22 },
-      ];
-
-      XLSX.utils.book_append_sheet(
-        workbook,
-        rejectionSheet,
-        "Completion Rejections"
-      );
-
-      XLSX.writeFile(workbook, `IT-Support-Report-${reportDateStamp()}.xlsx`);
-
+      XLSX.writeFile(workbook, `IT-Support-Report-${dateLabel}.xlsx`);
       setReportMessage(
-        `Excel report generated successfully with ${reportTickets.length} tickets and ${rejectionRows.length} completion rejections.`
+        `Excel report generated successfully with ${reportTickets.length} tickets for the selected date range.`
       );
     } catch (error) {
       console.error("Excel report generation failed:", error);
-
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not generate the Excel report."
+        error instanceof Error ? error.message : "Could not generate the Excel report."
       );
     } finally {
       setReporting(null);
     }
   }
 
-  async function generatePdfReport() {
+    async function generatePdfReport() {
     setReporting("pdf");
     setReportMessage("");
     setErrorMessage("");
 
     try {
       const reportTickets = await fetchAllReportData();
-
       const { default: jsPDF } = await import("jspdf");
       const { default: autoTable } = await import("jspdf-autotable");
 
-      const doc = new jsPDF({
-        orientation: "landscape",
-        unit: "mm",
-        format: "a4",
-      });
-
+      const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
       const pageWidth = doc.internal.pageSize.getWidth();
+      const dateRange =
+        startDate && endDate ? `${startDate} to ${endDate}`
+        : startDate ? `From ${startDate}`
+        : endDate ? `Until ${endDate}` : "All Dates";
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(20);
       doc.text("IT Support Management Report", 14, 17);
-
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
-      doc.text("All tickets | Complete database report", 14, 24);
-      doc.text(
-        `Generated: ${formatDate(new Date().toISOString())}`,
-        pageWidth - 14,
-        24,
-        { align: "right" }
-      );
+      doc.text(`Date Range: ${dateRange}`, 14, 24);
+      doc.text(`Generated: ${formatDate(new Date().toISOString())}`, pageWidth - 14, 24, { align: "right" });
 
       autoTable(doc, {
         startY: 30,
@@ -592,26 +466,13 @@ export default function AdminDashboard() {
         theme: "grid",
         margin: { left: 14, right: 14 },
         tableWidth: 100,
-        styles: {
-          font: "helvetica",
-          fontSize: 8,
-          cellPadding: 2,
-          overflow: "linebreak",
-        },
-        headStyles: {
-          fillColor: [31, 41, 55],
-          textColor: 255,
-          fontStyle: "bold",
-        },
-        columnStyles: {
-          0: { cellWidth: 56 },
-          1: { cellWidth: 44 },
-        },
+        styles: { font: "helvetica", fontSize: 8, cellPadding: 2, overflow: "linebreak" },
+        headStyles: { fillColor: [31, 41, 55], textColor: 255, fontStyle: "bold" },
+        columnStyles: { 0: { cellWidth: 56 }, 1: { cellWidth: 44 } },
       });
 
       const afterSummary =
-        ((doc as unknown as { lastAutoTable?: { finalY: number } })
-          .lastAutoTable?.finalY ?? 75) + 10;
+        ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 75) + 10;
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(13);
@@ -625,118 +486,21 @@ export default function AdminDashboard() {
         getIssue(ticket),
         formatLabel(ticket.priority),
         formatLabel(ticket.status),
-        ticket.completion_rejected ? "YES" : "No",
+        ticket.description,
+        ticket.admin_response ?? "—",
         formatDate(ticket.created_at),
       ]);
 
       autoTable(doc, {
         startY: afterSummary + 4,
-        head: [[
-          "Ticket",
-          "Employee",
-          "Company",
-          "Department",
-          "Issue",
-          "Priority",
-          "Status",
-          "Rejected",
-          "Created",
-        ]],
+        head: [["Ticket", "Employee", "Company", "Department", "Issue", "Priority", "Current Status", "Description", "Admin Response", "Created"]],
         body: ticketRows.length
           ? ticketRows
-          : [["No tickets found", "", "", "", "", "", "", "", ""]],
+          : [["No tickets found", "", "", "", "", "", "", "", "", ""]],
         theme: "striped",
-        margin: { left: 10, right: 10 },
-        styles: {
-          font: "helvetica",
-          fontSize: 7,
-          cellPadding: 2,
-          overflow: "linebreak",
-          valign: "middle",
-        },
-        headStyles: {
-          fillColor: [31, 41, 55],
-          textColor: 255,
-          fontStyle: "bold",
-        },
-        didParseCell(data) {
-          if (data.section === "body" && data.column.index === 7) {
-            if (String(data.cell.raw) === "YES") {
-              data.cell.styles.textColor = [185, 28, 28];
-              data.cell.styles.fontStyle = "bold";
-            }
-          }
-        },
-        didDrawPage(data) {
-          doc.setFontSize(8);
-          doc.setFont("helvetica", "normal");
-          doc.text(
-            `IT Support Report | Page ${data.pageNumber} of ${doc.getNumberOfPages()}`,
-            pageWidth / 2,
-            doc.internal.pageSize.getHeight() - 7,
-            { align: "center" }
-          );
-        },
-      });
-
-      doc.addPage("a4", "landscape");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(17);
-      doc.text("Completion Rejections", 14, 17);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.text(
-        "Tickets whose latest employee feedback says the issue is still unresolved.",
-        14,
-        24
-      );
-
-      const rejectionRows = getRejectionRows(reportTickets);
-
-      const rejectionBody = rejectionRows.length
-        ? rejectionRows.map((row) => [
-          row["Ticket Number"],
-          row.Employee,
-          row.Company,
-          row.Department,
-          row.Issue,
-          row.Priority,
-          row["Current Ticket Status"],
-          row["Employee Feedback"] || "No message provided",
-          row["Ticket Created"],
-        ])
-        : [["—", "—", "—", "—", "—", "—", "—", "No completion rejections found.", "—"]];
-
-      autoTable(doc, {
-        startY: 30,
-        head: [[
-          "Ticket",
-          "Employee",
-          "Company",
-          "Department",
-          "Issue",
-          "Priority",
-          "Status",
-          "Employee Feedback",
-          "Created",
-        ]],
-        body: rejectionBody,
-        theme: "grid",
         margin: { left: 10, right: 10, bottom: 14 },
-        styles: {
-          font: "helvetica",
-          fontSize: 7,
-          cellPadding: 2,
-          overflow: "linebreak",
-          valign: "top",
-        },
-        headStyles: {
-          fillColor: [153, 27, 27],
-          textColor: 255,
-          fontStyle: "bold",
-        },
+        styles: { font: "helvetica", fontSize: 7, cellPadding: 2, overflow: "linebreak", valign: "middle" },
+        headStyles: { fillColor: [31, 41, 55], textColor: 255, fontStyle: "bold" },
         didDrawPage(data) {
           doc.setFontSize(8);
           doc.setFont("helvetica", "normal");
@@ -749,25 +513,25 @@ export default function AdminDashboard() {
         },
       });
 
-      doc.save(`IT-Support-Report-${reportDateStamp()}.pdf`);
+      const dateLabel =
+        startDate && endDate ? `${startDate}-to-${endDate}`
+        : startDate || endDate || "all-dates";
+      doc.save(`IT-Support-Report-${dateLabel}.pdf`);
 
       setReportMessage(
-        `PDF report generated successfully with ${reportTickets.length} tickets and ${rejectionRows.length} completion rejections.`
+        `PDF report generated successfully with ${reportTickets.length} tickets for the selected date range.`
       );
     } catch (error) {
       console.error("PDF report generation failed:", error);
-
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not generate the PDF report."
+        error instanceof Error ? error.message : "Could not generate the PDF report."
       );
     } finally {
       setReporting(null);
     }
   }
 
-  const statistics = useMemo(
+    const statistics = useMemo(
     () => ({
       total: tickets.length,
       new: tickets.filter((ticket) => ticket.status === "new").length,
