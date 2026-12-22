@@ -346,12 +346,20 @@ export default function AdminDashboard() {
       throw new Error(`Unable to fetch report tickets: ${ticketError.message}`);
     }
 
-    return ((ticketData ?? []) as unknown as TicketRow[]).filter((ticket) => {
-      const ticketDate = getQatarDate(ticket.created_at);
-      const matchesStart = !startDate || ticketDate >= startDate;
-      const matchesEnd = !endDate || ticketDate <= endDate;
-      return ticketDate !== "" && matchesStart && matchesEnd;
-    });
+    return ((ticketData ?? []) as unknown as TicketRow[])
+      .map((ticket) => ({
+        ...ticket,
+        // In this support portal, the database's "closed" status means
+        // the ticket has been completed. Normalize it for report totals
+        // and the status shown in the exported report.
+        status: ticket.status === "closed" ? "completed" : ticket.status,
+      }))
+      .filter((ticket) => {
+        const ticketDate = getQatarDate(ticket.created_at);
+        const matchesStart = !startDate || ticketDate >= startDate;
+        const matchesEnd = !endDate || ticketDate <= endDate;
+        return ticketDate !== "" && matchesStart && matchesEnd;
+      });
   }
 
     function buildSummaryRows(reportTickets: TicketRow[]) {
